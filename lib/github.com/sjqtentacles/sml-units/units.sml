@@ -103,10 +103,37 @@ struct
   fun compare ((x, dx), (y, dy)) =
       if Dim.equal (dx, dy) then Real.compare (x, y) else raise Dimension
 
+  (* Deterministic real formatting: Real.toString differs between MLton and
+     Poly/ML (e.g. "30" vs "30.0"). Searches Real.fmt FIX(0), FIX(1), ... for
+     the first fixed-decimal rendering that reparses to the same real
+     (Real.fmt is byte-identical across both compilers); falls back to
+     scientific notation past 15 fixed digits. *)
+  fun fmtRealDet (r : real) : string =
+    if Real.isNan r then "nan"
+    else if Real.== (r, Real.posInf) then "inf"
+    else if Real.== (r, Real.negInf) then "~inf"
+    else
+      let
+        val neg = r < 0.0
+        val a = Real.abs r
+        fun tryDigits n =
+          if n > 15 then NONE
+          else
+            let val s = Real.fmt (StringCvt.FIX (SOME n)) a
+            in case Real.fromString s of
+                   SOME a' => if Real.== (a', a) then SOME s else tryDigits (Int.+ (n, 1))
+                 | NONE => tryDigits (Int.+ (n, 1))
+            end
+        val body =
+          case tryDigits 0 of
+              SOME s => s
+            | NONE => Real.fmt (StringCvt.SCI (SOME 16)) a
+      in if neg then "~" ^ body else body end
+
   fun toString (x, d) =
       if Dim.equal (d, Dim.dimensionless)
-      then Real.toString x
-      else Real.toString x ^ " " ^ Dim.toString d
+      then fmtRealDet x
+      else fmtRealDet x ^ " " ^ Dim.toString d
 
   structure Units =
   struct

@@ -125,11 +125,13 @@ fun run () =
     val () = check "coulomb = ampere second (dimension)"
                    (Dim.toString (U.dim Un.coulomb) = "s A")
 
-    (* toString *)
-    val () = check "scalar toString has no unit"
-                   (U.toString (U.scalar 2.5) = Real.toString 2.5)
-    val () = check "quantity toString has unit suffix"
-                   (U.toString threeMetres = Real.toString 3.0 ^ " m")
+    (* toString: literal expected strings, not a comparison against
+       Real.toString -- that function is exactly what U.toString avoids,
+       since it disagrees between MLton and Poly/ML (e.g. "3" vs "3.0"). *)
+    val () = Harness.checkString "scalar toString has no unit"
+                   ("2.5", U.toString (U.scalar 2.5))
+    val () = Harness.checkString "quantity toString has unit suffix"
+                   ("3 m", U.toString threeMetres)
 
     (* Unit conversion: convert (q, unit) re-expresses q in those units. *)
     val km = U.Prefix.kilo Un.metre
