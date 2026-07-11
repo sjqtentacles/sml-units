@@ -1,17 +1,14 @@
 (* Dependency-free test runner for the Units structure.
  * Prints one line per assertion and exits non-zero if any assertion fails. *)
 
+structure Tests =
+struct
+
 structure U = Units
 structure Dim = U.Dim
 structure Un = U.Units
 
-val passed = ref 0
-val failed = ref 0
-
-fun check (name : string) (cond : bool) : unit =
-    if cond
-    then (passed := !passed + 1; print ("ok   - " ^ name ^ "\n"))
-    else (failed := !failed + 1; print ("FAIL - " ^ name ^ "\n"))
+val check = Harness.check
 
 fun raisesDimension (thunk : unit -> 'a) : bool =
     (ignore (thunk ()); false) handle U.Dimension => true | _ => false
@@ -193,9 +190,7 @@ fun run () =
     val () = check "toCelsius of non-temperature raises Dimension"
                    (raisesDimension (fn () => U.Temperature.toCelsius threeMetres))
   in
-    print ("\n" ^ Int.toString (!passed) ^ " passed, "
-           ^ Int.toString (!failed) ^ " failed\n");
-    OS.Process.exit (if !failed = 0 then OS.Process.success else OS.Process.failure)
+    Harness.run ()
   end
 
-val () = run ()
+end
