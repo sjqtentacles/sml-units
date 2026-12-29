@@ -81,7 +81,33 @@ struct
 
   fun neg (x, d) = (Real.~ x, d)
 
-  fun pow ((x, d), n) = (Math.pow (x, Real.fromInt n), Dim.pow (d, n))
+  (* x^|n| by repeated squaring: only correctly rounded multiplications, so
+     x^2 is exactly x*x and the result does not depend on the C library's
+     `pow`. Works on n of either sign, so the most negative int is safe. *)
+  fun powAbs (x, n) =
+      let
+        fun go (acc, b, m) =
+            let
+              val acc = if Int.rem (m, 2) = 0 then acc else Real.* (acc, b)
+              val m = Int.quot (m, 2)
+            in if m = 0 then acc else go (acc, Real.* (b, b), m) end
+      in go (1.0, x, n) end
+
+  fun powReal (x, n) =
+      if n >= 0 then powAbs (x, n)
+      else
+        let
+          val p = powAbs (x, n)
+          val a = Real.abs p
+        in
+          (* when x^|n| leaves the normal range, 1/x^|n| may still be
+             representable: invert first *)
+          if Real.isFinite p andalso a >= Real.minNormalPos
+          then Real./ (1.0, p)
+          else powAbs (Real./ (1.0, x), n)
+        end
+
+  fun pow ((x, d), n) = (powReal (x, n), Dim.pow (d, n))
 
   fun scale (k, (x, d)) = (Real.* (k, x), d)
 
@@ -101,13 +127,20 @@ struct
       if Dim.equal (dx, dy) then Real.== (x, y) else raise Dimension
 
   fun compare ((x, dx), (y, dy)) =
-      if Dim.equal (dx, dy) then Real.compare (x, y) else raise Dimension
+      if not (Dim.equal (dx, dy)) then raise Dimension
+      else
+        (* Real.compare raises on NaN; order it after every number instead *)
+        case (Real.isNan x, Real.isNan y) of
+            (false, false) => Real.compare (x, y)
+          | (true, true)   => EQUAL
+          | (true, false)  => GREATER
+          | (false, true)  => LESS
 
   (* Deterministic real formatting: Real.toString differs between MLton and
-     Poly/ML (e.g. "30" vs "30.0"). Searches Real.fmt FIX(0), FIX(1), ... for
-     the first fixed-decimal rendering that reparses to the same real
-     (Real.fmt is byte-identical across both compilers); falls back to
-     scientific notation past 15 fixed digits. *)
+     Poly/ML (e.g. "30" vs "30.0"). Takes the shortest Real.fmt SCI rendering
+     (at most 17 significant digits) that reparses to the same real, then lays
+     its digits out in fixed notation when the decimal exponent is in ~7..20
+     and as mantissa and exponent otherwise. *)
   fun fmtRealDet (r : real) : string =
     if Real.isNan r then "nan"
     else if Real.== (r, Real.posInf) then "inf"
@@ -116,18 +149,27 @@ struct
       let
         val neg = r < 0.0
         val a = Real.abs r
-        fun tryDigits n =
-          if n > 15 then NONE
-          else
-            let val s = Real.fmt (StringCvt.FIX (SOME n)) a
-            in case Real.fromString s of
-                   SOME a' => if Real.== (a', a) then SOME s else tryDigits (Int.+ (n, 1))
-                 | NONE => tryDigits (Int.+ (n, 1))
-            end
+        (* rounding up near the largest real can overflow on reparsing *)
+        fun reparses s =
+          (case Real.fromString s of
+               SOME a' => Real.== (a', a)
+             | NONE => false) handle Overflow => false
+        fun shortest n =
+          let val s = Real.fmt (StringCvt.SCI (SOME n)) a
+          in if n >= 16 orelse reparses s then s else shortest (Int.+ (n, 1)) end
+        val sci = shortest 0
+        val (mant, rest) = Substring.splitl (fn c => c <> #"E") (Substring.full sci)
+        val e = Option.getOpt (Int.fromString (Substring.string (Substring.triml 1 rest)), 0)
+        val digits = String.translate (fn #"." => "" | c => String.str c)
+                                      (Substring.string mant)
+        val nd = String.size digits
+        fun zeros k = CharVector.tabulate (k, fn _ => #"0")
         val body =
-          case tryDigits 0 of
-              SOME s => s
-            | NONE => Real.fmt (StringCvt.SCI (SOME 16)) a
+          if e < Int.~ 7 orelse e > 20 then Substring.string mant ^ "E" ^ Int.toString e
+          else if e < 0 then "0." ^ zeros (Int.- (Int.~ e, 1)) ^ digits
+          else if nd <= Int.+ (e, 1) then digits ^ zeros (Int.- (Int.+ (e, 1), nd))
+          else String.substring (digits, 0, Int.+ (e, 1)) ^ "."
+               ^ String.extract (digits, Int.+ (e, 1), NONE)
       in if neg then "~" ^ body else body end
 
   fun toString (x, d) =
