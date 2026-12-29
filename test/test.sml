@@ -180,6 +180,18 @@ fun run () =
     val () = powIs "2^~1074 is the smallest real" (2.0, ~1074, Real.minPos)
     val () = powIs "0.5^~1023" (0.5, ~1023, 2.0 * U.magnitude (U.pow (U.scalar 2.0, 1022)))
 
+    val () = powIs "3^~2 = 1/9" (3.0, ~2, 1.0 / 9.0)
+    val () = powIs "(1E155)^~2 is subnormal, not 0" (1E155, ~2, 1E~310)
+    val () = check "pow (q, 3) = q * q * q"
+      (let val q = U.scale (1.509, Un.metre) in U.equal (U.pow (q, 3), q ** q ** q) end)
+    (* exact values, computed with 60 decimal digits; 1.1 and 1.0000001 are the
+       doubles nearest to those numbers *)
+    fun powNear name (x, n, y) =
+      check ("pow " ^ name)
+        (Real.abs (U.magnitude (U.pow (U.scalar x, n)) / y - 1.0) < 4E~16)
+    val () = powNear "1.1^64" (1.1, 64, 4.4579156845259257E2)
+    val () = powNear "1.0000001^1000000000" (1.0000001, 1000000000, 2.6881038582144647E43)
+
     (* Unit conversion: convert (q, unit) re-expresses q in those units. *)
     val km = U.Prefix.kilo Un.metre
     val () = check "1 km = 1000 m"

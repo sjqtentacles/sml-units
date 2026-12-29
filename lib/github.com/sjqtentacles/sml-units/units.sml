@@ -81,31 +81,25 @@ struct
 
   fun neg (x, d) = (Real.~ x, d)
 
-  (* x^|n| by repeated squaring: only correctly rounded multiplications, so
-     x^2 is exactly x*x and the result does not depend on the C library's
-     `pow`. Works on n of either sign, so the most negative int is safe. *)
-  fun powAbs (x, n) =
-      let
-        fun go (acc, b, m) =
-            let
-              val acc = if Int.rem (m, 2) = 0 then acc else Real.* (acc, b)
-              val m = Int.quot (m, 2)
-            in if m = 0 then acc else go (acc, Real.* (b, b), m) end
-      in go (1.0, x, n) end
-
+  (* For |n| <= 3, the exponents units really have, multiply out: the C
+     library's `pow` can miss x*x by one bit. Beyond that the rounding errors of
+     repeated multiplication add up, and `pow` is the more accurate one. *)
   fun powReal (x, n) =
-      if n >= 0 then powAbs (x, n)
-      else
-        let
-          val p = powAbs (x, n)
-          val a = Real.abs p
-        in
-          (* when x^|n| leaves the normal range, 1/x^|n| may still be
-             representable: invert first *)
-          if Real.isFinite p andalso a >= Real.minNormalPos
-          then Real./ (1.0, p)
-          else powAbs (Real./ (1.0, x), n)
-        end
+      case n of
+          0 => 1.0
+        | 1 => x
+        | 2 => Real.* (x, x)
+        | 3 => Real.* (Real.* (x, x), x)
+        | _ =>
+          let
+            val p = if n < 0 andalso n >= Int.~ 3 then powReal (x, Int.~ n) else 0.0
+          in
+            (* when x^|n| leaves the normal range, 1/x^|n| may still be
+               representable, so do not divide *)
+            if Real.isFinite p andalso Real.abs p >= Real.minNormalPos
+            then Real./ (1.0, p)
+            else Math.pow (x, Real.fromInt n)
+          end
 
   fun pow ((x, d), n) = (powReal (x, n), Dim.pow (d, n))
 
