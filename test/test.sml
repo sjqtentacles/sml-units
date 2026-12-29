@@ -230,6 +230,12 @@ fun run () =
                    (close (U.convert (U.Prefix.milli (U.Prefix.kilo Un.metre),
                                       Un.metre), 1.0))
 
+    (* Poly/ML 5.9.2 reads these decimals as half their value. *)
+    val () = Harness.checkString "toString 2^-52"
+               ("2.220446049250313E~16", U.toString (U.scalar (Math.pow (2.0, ~52.0))))
+    val () = Harness.checkString "toString 2^63"
+               ("9223372036854776000", U.toString (U.scalar (Math.pow (2.0, 63.0))))
+
     (* Affine temperature scales. *)
     val () = check "0 degC = 273.15 K"
                    (close (U.magnitude (U.Temperature.fromCelsius 0.0), 273.15))
