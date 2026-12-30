@@ -132,6 +132,65 @@ fun run () =
                    ("2.5", U.toString (U.scalar 2.5))
     val () = Harness.checkString "quantity toString has unit suffix"
                    ("3 m", U.toString threeMetres)
+    fun str name expected x =
+      Harness.checkString ("toString " ^ name) (expected, U.toString (U.scalar x))
+    val () = Harness.checkString "toString Avogadro constant"
+                   ("6.02214076E23 mol^-1",
+                    U.toString (U.scale (6.02214076E23, U.scalar 1.0 // Un.mole)))
+    val () = Harness.checkString "toString Planck constant"
+                   ("6.62607015E~34 kg m^2 s^-1",
+                    U.toString (U.scale (6.62607015E~34, Un.joule ** Un.second)))
+    val () = str "0" "0" 0.0
+    val () = str "100" "100" 100.0
+    val () = str "1234.5" "1234.5" 1234.5
+    val () = str "~0.001" "~0.001" ~0.001
+    val () = str "0.1 + 0.2" "0.30000000000000004" (0.1 + 0.2)
+    val () = str "1E20 is the last fixed exponent" "100000000000000000000" 1E20
+    val () = str "1E21 is scientific" "1E21" 1E21
+    val () = str "1.25E~7 is the first fixed exponent" "0.000000125" 1.25E~7
+    val () = str "1.25E~8 is scientific" "1.25E~8" 1.25E~8
+    val () = str "~1E300" "~1E300" ~1E300
+    val () = str "largest real" "1.7976931348623157E308" Real.maxFinite
+    val () = str "smallest real" "5E~324" Real.minPos
+
+    (* compare is total: NaN after every number *)
+    val nan = U.scalar 0.0 // U.scalar 0.0
+    fun cmp (a, b) = (case U.compare (a, b) of
+                          LESS => "LESS" | EQUAL => "EQUAL" | GREATER => "GREATER")
+                     handle _ => "raised"
+    val () = Harness.checkString "compare NaN 1" ("GREATER", cmp (nan, U.scalar 1.0))
+    val () = Harness.checkString "compare 1 NaN" ("LESS", cmp (U.scalar 1.0, nan))
+    val () = Harness.checkString "compare NaN NaN" ("EQUAL", cmp (nan, nan))
+    val () = Harness.checkString "compare NaN inf"
+                   ("GREATER", cmp (nan, U.scalar Real.posInf))
+    val () = check "compare NaN across dims raises Dimension"
+                   (raisesDimension (fn () => U.compare (nan, oneSecond)))
+
+    (* pow multiplies exactly like * *)
+    val () = List.app (fn (name, x) =>
+                 let val q = U.scale (x, Un.metre)
+                 in check ("pow (" ^ name ^ " m, 2) = q * q") (U.equal (U.pow (q, 2), q ** q)) end)
+                   [("1.509", 1.509), ("1.991", 1.991), ("3.018", 3.018)]
+    fun powIs name (x, n, y) =
+      check ("pow " ^ name) (Real.== (U.magnitude (U.pow (U.scalar x, n)), y))
+    val () = powIs "x^0 = 1" (0.0, 0, 1.0)
+    val () = powIs "(~2)^3" (~2.0, 3, ~8.0)
+    val () = powIs "2^~2" (2.0, ~2, 0.25)
+    val () = powIs "0^~1 = inf" (0.0, ~1, Real.posInf)
+    val () = powIs "2^~1074 is the smallest real" (2.0, ~1074, Real.minPos)
+    val () = powIs "0.5^~1023" (0.5, ~1023, 2.0 * U.magnitude (U.pow (U.scalar 2.0, 1022)))
+
+    val () = powIs "3^~2 = 1/9" (3.0, ~2, 1.0 / 9.0)
+    val () = powIs "(1E155)^~2 is subnormal, not 0" (1E155, ~2, 1E~310)
+    val () = check "pow (q, 3) = q * q * q"
+      (let val q = U.scale (1.509, Un.metre) in U.equal (U.pow (q, 3), q ** q ** q) end)
+    (* exact values, computed with 60 decimal digits; 1.1 and 1.0000001 are the
+       doubles nearest to those numbers *)
+    fun powNear name (x, n, y) =
+      check ("pow " ^ name)
+        (Real.abs (U.magnitude (U.pow (U.scalar x, n)) / y - 1.0) < 4E~16)
+    val () = powNear "1.1^64" (1.1, 64, 4.4579156845259257E2)
+    val () = powNear "1.0000001^1000000000" (1.0000001, 1000000000, 2.6881038582144647E43)
 
     (* Unit conversion: convert (q, unit) re-expresses q in those units. *)
     val km = U.Prefix.kilo Un.metre
@@ -170,6 +229,12 @@ fun run () =
     val () = check "kilo then milli round-trips"
                    (close (U.convert (U.Prefix.milli (U.Prefix.kilo Un.metre),
                                       Un.metre), 1.0))
+
+    (* Poly/ML 5.9.2 reads these decimals as half their value. *)
+    val () = Harness.checkString "toString 2^-52"
+               ("2.220446049250313E~16", U.toString (U.scalar (Math.pow (2.0, ~52.0))))
+    val () = Harness.checkString "toString 2^63"
+               ("9223372036854776000", U.toString (U.scalar (Math.pow (2.0, 63.0))))
 
     (* Affine temperature scales. *)
     val () = check "0 degC = 273.15 K"

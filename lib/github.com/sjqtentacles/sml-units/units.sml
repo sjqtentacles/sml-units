@@ -7,6 +7,30 @@
 structure Units :> UNITS =
 struct
 
+  (* Real.fromString, but right on Poly/ML 5.9.2 for arm64 too: that returns
+     half the value of many decimals that round to a power of two, such as
+     2.220446049250313E~16 or 9223372036854775808.0. Text cut to 3 significant
+     digits is not misread and is at most 1% low, which is enough to tell. Where
+     Real.fromString is right this changes nothing. *)
+  fun realFromString s =
+    case Real.fromString s of
+      NONE => NONE
+    | SOME r =>
+        if not (Real.== (Real.abs (#man (Real.toManExp r)), 0.5)) then SOME r
+        else
+          let
+            fun cut (_, []) = []
+              | cut (n, c :: cs) =
+                  if c = #"e" orelse c = #"E" then c :: cs
+                  else if not (Char.isDigit c) orelse (n = 0 andalso c = #"0")
+                  then c :: cut (n, cs)
+                  else (if n < 3 then c else #"0") :: cut (n + 1, cs)
+          in
+            case Real.fromString (String.implode (cut (0, String.explode s))) of
+              SOME low => if Real.abs low > 1.5 * Real.abs r then SOME (2.0 * r) else SOME r
+            | NONE => SOME r
+          end
+
   structure Dim =
   struct
     (* (mass, length, time, current, temperature, amount, luminosity) *)
@@ -81,7 +105,27 @@ struct
 
   fun neg (x, d) = (Real.~ x, d)
 
-  fun pow ((x, d), n) = (Math.pow (x, Real.fromInt n), Dim.pow (d, n))
+  (* For |n| <= 3, the exponents units really have, multiply out: the C
+     library's `pow` can miss x*x by one bit. Beyond that the rounding errors of
+     repeated multiplication add up, and `pow` is the more accurate one. *)
+  fun powReal (x, n) =
+      case n of
+          0 => 1.0
+        | 1 => x
+        | 2 => Real.* (x, x)
+        | 3 => Real.* (Real.* (x, x), x)
+        | _ =>
+          let
+            val p = if n < 0 andalso n >= Int.~ 3 then powReal (x, Int.~ n) else 0.0
+          in
+            (* when x^|n| leaves the normal range, 1/x^|n| may still be
+               representable, so do not divide *)
+            if Real.isFinite p andalso Real.abs p >= Real.minNormalPos
+            then Real./ (1.0, p)
+            else Math.pow (x, Real.fromInt n)
+          end
+
+  fun pow ((x, d), n) = (powReal (x, n), Dim.pow (d, n))
 
   fun scale (k, (x, d)) = (Real.* (k, x), d)
 
@@ -101,13 +145,20 @@ struct
       if Dim.equal (dx, dy) then Real.== (x, y) else raise Dimension
 
   fun compare ((x, dx), (y, dy)) =
-      if Dim.equal (dx, dy) then Real.compare (x, y) else raise Dimension
+      if not (Dim.equal (dx, dy)) then raise Dimension
+      else
+        (* Real.compare raises on NaN; order it after every number instead *)
+        case (Real.isNan x, Real.isNan y) of
+            (false, false) => Real.compare (x, y)
+          | (true, true)   => EQUAL
+          | (true, false)  => GREATER
+          | (false, true)  => LESS
 
   (* Deterministic real formatting: Real.toString differs between MLton and
-     Poly/ML (e.g. "30" vs "30.0"). Searches Real.fmt FIX(0), FIX(1), ... for
-     the first fixed-decimal rendering that reparses to the same real
-     (Real.fmt is byte-identical across both compilers); falls back to
-     scientific notation past 15 fixed digits. *)
+     Poly/ML (e.g. "30" vs "30.0"). Takes the shortest Real.fmt SCI rendering
+     (at most 17 significant digits) that reparses to the same real, then lays
+     its digits out in fixed notation when the decimal exponent is in ~7..20
+     and as mantissa and exponent otherwise. *)
   fun fmtRealDet (r : real) : string =
     if Real.isNan r then "nan"
     else if Real.== (r, Real.posInf) then "inf"
@@ -116,18 +167,27 @@ struct
       let
         val neg = r < 0.0
         val a = Real.abs r
-        fun tryDigits n =
-          if n > 15 then NONE
-          else
-            let val s = Real.fmt (StringCvt.FIX (SOME n)) a
-            in case Real.fromString s of
-                   SOME a' => if Real.== (a', a) then SOME s else tryDigits (Int.+ (n, 1))
-                 | NONE => tryDigits (Int.+ (n, 1))
-            end
+        (* rounding up near the largest real can overflow on reparsing *)
+        fun reparses s =
+          (case realFromString s of
+               SOME a' => Real.== (a', a)
+             | NONE => false) handle Overflow => false
+        fun shortest n =
+          let val s = Real.fmt (StringCvt.SCI (SOME n)) a
+          in if n >= 16 orelse reparses s then s else shortest (Int.+ (n, 1)) end
+        val sci = shortest 0
+        val (mant, rest) = Substring.splitl (fn c => c <> #"E") (Substring.full sci)
+        val e = Option.getOpt (Int.fromString (Substring.string (Substring.triml 1 rest)), 0)
+        val digits = String.translate (fn #"." => "" | c => String.str c)
+                                      (Substring.string mant)
+        val nd = String.size digits
+        fun zeros k = CharVector.tabulate (k, fn _ => #"0")
         val body =
-          case tryDigits 0 of
-              SOME s => s
-            | NONE => Real.fmt (StringCvt.SCI (SOME 16)) a
+          if e < Int.~ 7 orelse e > 20 then Substring.string mant ^ "E" ^ Int.toString e
+          else if e < 0 then "0." ^ zeros (Int.- (Int.~ e, 1)) ^ digits
+          else if nd <= Int.+ (e, 1) then digits ^ zeros (Int.- (Int.+ (e, 1), nd))
+          else String.substring (digits, 0, Int.+ (e, 1)) ^ "."
+               ^ String.extract (digits, Int.+ (e, 1), NONE)
       in if neg then "~" ^ body else body end
 
   fun toString (x, d) =

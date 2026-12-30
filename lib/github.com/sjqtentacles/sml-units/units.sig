@@ -87,10 +87,15 @@ sig
   val convert    : quantity * quantity -> real
   val convertOpt : quantity * quantity -> real option
 
-  (* Comparison requires matching dimensions (raises `Dimension` otherwise). *)
+  (* Comparison requires matching dimensions (raises `Dimension` otherwise).
+     `compare` is total: NaN is EQUAL to itself and GREATER than every number.
+     `equal` follows IEEE equality, so NaN is not `equal` to anything. *)
   val equal   : quantity * quantity -> bool
   val compare : quantity * quantity -> order
 
+  (* The magnitude with the fewest digits that read back as the same real,
+     then the dimension: "2.5", "3 m", "6.02214076E23 mol^-1". Fixed notation
+     for decimal exponents ~7 to 20, scientific otherwise. *)
   val toString : quantity -> string
 
   (* A small catalogue of named SI units and a few common derived ones, each a
